@@ -144,7 +144,9 @@ pub(super) fn generate_list_equalities<M: Module>(
         builder.finalize(module.target_config());
         let mut context = cranelift_codegen::Context::for_function(function);
         if let Err(error) = module.define_function(id, &mut context) {
-            diagnostics.error(format!("could not define list equality callback: {error}"));
+            diagnostics.error(format!(
+                "could not define list equality callback '{name}': {error:?}"
+            ));
             continue;
         }
         ids.insert(element, id);
