@@ -288,13 +288,8 @@ impl CraneliftBackend {
             }
 
             let mut clif_ctx = ClifContext::for_function(func);
-            #[allow(clippy::default_trait_access)]
-            if let Err(e) = clif_ctx.compile(self.module.isa(), &mut Default::default()) {
-                diagnostics.error(format!("codegen error in thunk '{thunk_name}': {e:?}"));
-                continue;
-            }
             if let Err(e) = self.module.define_function(thunk_func_id, &mut clif_ctx) {
-                diagnostics.error(format!("failed to define thunk '{thunk_name}': {e}"));
+                diagnostics.error(format!("failed to define thunk '{thunk_name}': {e:?}"));
                 continue;
             }
 
@@ -410,16 +405,9 @@ impl CraneliftBackend {
             }
 
             let mut clif_ctx = ClifContext::for_function(func);
-            #[allow(clippy::default_trait_access)]
-            if let Err(e) = clif_ctx.compile(self.module.isa(), &mut Default::default()) {
-                diagnostics.error(format!(
-                    "codegen error in env destructor '{dtor_name}': {e:?}"
-                ));
-                continue;
-            }
             if let Err(e) = self.module.define_function(dtor_func_id, &mut clif_ctx) {
                 diagnostics.error(format!(
-                    "failed to define env destructor '{dtor_name}': {e}"
+                    "failed to define env destructor '{dtor_name}': {e:?}"
                 ));
                 continue;
             }
@@ -772,18 +760,11 @@ impl CraneliftBackend {
         fctx.builder.seal_all_blocks();
         fctx.builder.finalize(self.module.target_config());
 
-        // Compile and define.
         let mut clif_ctx = ClifContext::for_function(func);
-        #[allow(clippy::default_trait_access)]
-        if let Err(e) = clif_ctx.compile(self.module.isa(), &mut Default::default()) {
-            let name = function_name(mir_func.def_id, definitions);
-            diagnostics.error(format!("codegen error in function '{name}': {e:?}"));
-            return;
-        }
 
         if let Err(e) = self.module.define_function(func_id, &mut clif_ctx) {
             let name = function_name(mir_func.def_id, definitions);
-            diagnostics.error(format!("failed to define function '{name}': {e}"));
+            diagnostics.error(format!("failed to define function '{name}': {e:?}"));
         }
     }
 }

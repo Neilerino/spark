@@ -9,6 +9,7 @@
 
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Signature, TrapCode, Value};
+use cranelift_frontend::Switch;
 use cranelift_module::{FuncId, Linkage, Module};
 use spark_diagnostics::{Diagnostic, Diagnostics};
 use spark_intern::kw;
@@ -98,7 +99,7 @@ pub fn emit_terminator<M: Module>(
     }
 }
 
-/// Emits a `SwitchInt` terminator as a chain of compare-and-branch instructions.
+/// Emits a `SwitchInt` terminator through Cranelift's switch builder.
 fn emit_switch_int<M: Module>(
     ctx: &mut FunctionContext<'_>,
     discriminant: &Operand,
@@ -110,26 +111,18 @@ fn emit_switch_int<M: Module>(
     let disc_val = emit_rvalue::emit_operand(ctx, discriminant, ecx, module)
         .expect("ICE: switch discriminant operand produced no value; this is a compiler bug");
 
-    for (value, target) in targets {
-        let val_ty = ctx.builder.func.dfg.value_type(disc_val);
-        let cmp_val = ctx.builder.ins().iconst(val_ty, *value as i64);
-        let cmp = ctx.builder.ins().icmp(
-            cranelift_codegen::ir::condcodes::IntCC::Equal,
-            disc_val,
-            cmp_val,
-        );
-
-        let target_block = ctx.clif_block(*target);
-        let next_block = ctx.builder.create_block();
-
-        ctx.builder
-            .ins()
-            .brif(cmp, target_block, &[], next_block, &[]);
-        ctx.builder.switch_to_block(next_block);
+    let mask = ctx.builder.func.dfg.value_type(disc_val).bounds(false).1;
+    let mut switch = Switch::new();
+    for &(value, target) in targets {
+        let key = value.cast_unsigned() & mask;
+        // Narrowing can alias case values. The first matching MIR target wins.
+        if !switch.entries().contains_key(&key) {
+            switch.set_entry(key, ctx.clif_block(target));
+        }
     }
 
     let otherwise_block = ctx.clif_block(otherwise);
-    ctx.builder.ins().jump(otherwise_block, &[]);
+    switch.emit(&mut ctx.builder, disc_val, otherwise_block);
 }
 
 /// Emits a function `Call` terminator.
@@ -2031,6 +2024,10 @@ fn emit_indirect_call_sret<M: Module>(
     let sig_ref = ctx.builder.import_signature(sig);
     ctx.builder.ins().call_indirect(sig_ref, fn_ptr, &full_args);
 }
+
+#[cfg(test)]
+#[path = "switch_tests.rs"]
+mod switch_tests;
 
 // TAG [SPARK-154]
 #[cfg(test)]
