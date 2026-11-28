@@ -1,3 +1,4 @@
+// TAG [SPARK-153]
 // TAG [SPARK-127]
 
 import spark.sys { args }
@@ -12,6 +13,12 @@ fn main(): Int {
     } else if operation == "overflow" {
         minimum: Int = -9223372036854775807 - 1
         unusedOverflow: Int = minimum / divisor
+    } else if operation == "narrow-overflow" {
+        narrowMinimum: Int8 = -128 as Int8
+        unusedNarrowOverflow: Int8 = narrowMinimum / (divisor as Int8)
+    } else if operation == "narrow-rem" {
+        narrowMinimum: Int8 = -128 as Int8
+        print((narrowMinimum % (divisor as Int8)) as Int)
     } else {
         unusedDivision: Int = 7 / divisor
     }

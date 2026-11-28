@@ -1,0 +1,22 @@
+// TAG [SPARK-153]
+
+import spark.sys { args }
+
+fn main(): Int {
+    argv: List[String] = args()
+    input: String = argv[1] ?? ""
+    length: Int = input.len()
+    signed: Int = length - 8
+    narrow: Int16 = signed as Int16
+    unsigned: UInt32 = (length + 4294967280) as UInt32
+
+    print(signed / 3)
+    print(signed % 3)
+    print(signed / -5)
+    print(signed % -5)
+    print((narrow / (4 as Int16)) as Int)
+    print((narrow % (4 as Int16)) as Int)
+    print((unsigned / (7 as UInt32)) as Int)
+    print((unsigned % (7 as UInt32)) as Int)
+    return 0
+}
