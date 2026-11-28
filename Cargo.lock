@@ -1831,7 +1831,6 @@ dependencies = [
 name = "spark_opt"
 version = "0.1.0"
 dependencies = [
- "rustc-hash 1.1.0",
  "spark_ast",
  "spark_diagnostics",
  "spark_hir",

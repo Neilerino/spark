@@ -12,8 +12,8 @@
 | Lower to HIR | [spark_hir](../crates/spark_hir/src/lib.rs) translates typed syntax and desugars high-level expressions. |
 | Lower to MIR | [spark_mir](../crates/spark_mir/src/lib.rs) constructs control-flow graphs and specializes generic functions. [The MIR definitions](../crates/spark_mir/src/mir.rs) describe locals, places, operands, statements, and terminators. |
 | Check borrows and transform async functions | [spark_borrow](../crates/spark_borrow/src/lib.rs) checks the lowered program. [The async transform](../crates/spark_mir/src/async_transform.rs) builds poll functions and state machines. |
-| Optimize and validate | [spark_opt](../crates/spark_opt/src/lib.rs) applies optional MIR passes. The driver runs [MIR validation](../crates/spark_mir/src/validate.rs) in debug builds before code generation. |
-| Emit native code | [spark_codegen](../crates/spark_codegen/src/lib.rs) emits a native object for the host using [Cranelift](../crates/spark_codegen/src/cranelift/mod.rs). The driver links the object into an executable. |
+| Optimize and validate | [spark_opt](../crates/spark_opt/src/lib.rs) optionally eliminates materializations for eligible list range traversals. The driver runs [MIR validation](../crates/spark_mir/src/validate.rs) in debug builds before code generation. |
+| Emit native code | [spark_codegen](../crates/spark_codegen/src/lib.rs) lowers MIR to [Cranelift](../crates/spark_codegen/src/cranelift/mod.rs) IR. Cranelift optimizes that IR even with `--no-opt` and emits the native object. The driver links the object into an executable. |
 
 The front end tracks source locations with [spark_span](../crates/spark_span/src/lib.rs), interns names with [spark_intern](../crates/spark_intern/src/lib.rs), and reports source diagnostics through [spark_diagnostics](../crates/spark_diagnostics/src/lib.rs). For operator precedence, consult the [parser's expression binding powers](../crates/spark_parser/src/expr.rs).
 

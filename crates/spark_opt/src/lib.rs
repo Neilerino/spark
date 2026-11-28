@@ -8,7 +8,6 @@
 #![allow(clippy::cast_possible_truncation)]
 
 mod deforest;
-mod inline;
 
 use spark_diagnostics::Diagnostics;
 use spark_mir::Mir;
@@ -49,7 +48,7 @@ pub struct OptOutput {
     pub diagnostics: Diagnostics,
 }
 
-/// Runs range deforestation and inlining when MIR optimization is enabled.
+/// Runs range deforestation when MIR optimization is enabled.
 #[must_use]
 pub fn optimize(input: OptInput) -> OptOutput {
     let OptInput {
@@ -65,8 +64,6 @@ pub fn optimize(input: OptInput) -> OptOutput {
         for func in mir.functions.values_mut() {
             deforest::deforest(func, &definitions);
         }
-
-        inline::inline_calls(&mut mir);
     }
 
     OptOutput {
@@ -351,6 +348,28 @@ mod tests {
     fn optimize_if_else() {
         let output = optimize_source("fn f(x: Bool): Int { return if x { 1 } else { 2 } }");
         assert!(!output.diagnostics.has_errors());
+    }
+
+    #[test]
+    fn direct_calls_reach_backend() {
+        let output = optimize_source(
+            "fn step(value: Int): Int { return value + 1 }\n\
+             fn main(): Int { return step(41) }",
+        );
+        let functions = &output.mir.functions;
+        assert!(
+            functions.values().any(|function| {
+                function.blocks.iter().any(|block| {
+                    let Terminator::Call { func, .. } = &block.terminator else {
+                        return false;
+                    };
+                    function
+                        .resolve_callee_def_id(func)
+                        .is_some_and(|callee| functions.contains_key(&callee))
+                })
+            }),
+            "ordinary calls must reach native code generation"
+        );
     }
 
     #[test]
