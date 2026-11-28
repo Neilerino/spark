@@ -1,5 +1,7 @@
 //! Materializes owned list snapshots of hash collections.
 
+// TAG [SPARK-153]
+
 use cranelift_codegen::ir::{types, InstBuilder, StackSlotData, StackSlotKind, Value};
 use cranelift_module::Module;
 use spark_mir::Local;
@@ -40,7 +42,7 @@ pub(super) fn emit_hash_snapshot<M: Module>(
     let done = ctx.builder.create_block();
     let cursor = ctx.builder.append_block_param(scan_block, types::I64);
     let start = ctx.builder.ins().iconst(types::I64, 0);
-    ctx.builder.ins().jump(scan_block, &[start]);
+    ctx.builder.ins().jump(scan_block, &[start.into()]);
 
     ctx.builder.switch_to_block(scan_block);
     let mut args = vec![receiver, cursor, address];
@@ -49,7 +51,7 @@ pub(super) fn emit_hash_snapshot<M: Module>(
             unreachable!("map snapshot has tuple elements");
         };
         let offset = ctx.layouts.tuple_field_offset(fields, 1, table);
-        args.push(ctx.builder.ins().iadd_imm(address, i64::from(offset)));
+        args.push(ctx.builder.ins().iadd_imm_s(address, i64::from(offset)));
         ctx.stubs.map_next
     } else {
         ctx.stubs.set_next
@@ -62,7 +64,7 @@ pub(super) fn emit_hash_snapshot<M: Module>(
     ctx.builder.switch_to_block(push_block);
     // The scanner retains the fields. List insertion takes their ownership.
     ctx.builder.ins().call(push, &[list, address]);
-    ctx.builder.ins().jump(scan_block, &[cursor]);
+    ctx.builder.ins().jump(scan_block, &[cursor.into()]);
     ctx.builder.seal_block(scan_block);
     ctx.builder.seal_block(done);
     ctx.builder.switch_to_block(done);

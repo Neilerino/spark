@@ -39,7 +39,7 @@ jobs:
           key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Run unit tests (all crates except driver)
-        run: cargo test --all-features --workspace --exclude spark_driver
+        run: cargo test --locked --all-features --workspace --exclude spark_driver
 
   e2e-tests:
     name: End-to-End Tests
@@ -69,12 +69,12 @@ jobs:
           key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build compiler and runtime
-        run: cargo build -p spark_driver -p spark_runtime
+        run: cargo build --locked -p spark_driver -p spark_runtime
 
       - name: Run e2e tests
         env:
           SPARK_RUNTIME_DIR: target/debug
-        run: cargo test --all-features -p spark_driver --test e2e -- --test-threads=1
+        run: cargo test --locked --all-features -p spark_driver --test e2e -- --test-threads=1
 
   clippy:
     name: Clippy
@@ -86,7 +86,7 @@ jobs:
         run: rustup toolchain install --no-self-update
 
       - name: Run clippy
-        run: cargo clippy --all-features --workspace -- -D warnings
+        run: cargo clippy --locked --all-features --workspace -- -D warnings
 
   fmt:
     name: Format

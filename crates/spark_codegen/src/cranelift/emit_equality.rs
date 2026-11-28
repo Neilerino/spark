@@ -1,8 +1,10 @@
 //! Equality for stored values and collection slot callbacks.
 
+// TAG [SPARK-153]
+
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    types, AbiParam, FuncRef, Function, InstBuilder, MemFlags, Type, UserFuncName, Value,
+    types, AbiParam, FuncRef, Function, InstBuilder, MemFlagsData, Type, UserFuncName, Value,
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Linkage, Module};
@@ -30,8 +32,8 @@ pub(super) fn emit_tuple_equality(
         let offset = layouts.tuple_field_offset(fields, index, table);
         let (_, ty) = super::types::unwrap_mutable(field, table);
         let field_equal = if let Ty::Tuple(nested) = ty {
-            let a = builder.ins().iadd_imm(left, i64::from(offset));
-            let b = builder.ins().iadd_imm(right, i64::from(offset));
+            let a = builder.ins().iadd_imm_s(left, i64::from(offset));
+            let b = builder.ins().iadd_imm_s(right, i64::from(offset));
             emit_tuple_equality(builder, layouts, table, ptr_type, string_eq, a, b, nested)
         } else {
             emit_scalar_equality(
@@ -57,8 +59,12 @@ fn emit_scalar_equality(
     let (field, ty) = super::types::unwrap_mutable(field, table);
     let clif_ty = abi::spark_type_to_clif(field, table, ptr_type).expect("checked scalar field");
     let offset = i32::try_from(offset).expect("field offset fits");
-    let a = builder.ins().load(clif_ty, MemFlags::new(), left, offset);
-    let b = builder.ins().load(clif_ty, MemFlags::new(), right, offset);
+    let a = builder
+        .ins()
+        .load(clif_ty, MemFlagsData::new(), left, offset);
+    let b = builder
+        .ins()
+        .load(clif_ty, MemFlagsData::new(), right, offset);
     match ty {
         Ty::Float(_) => builder.ins().fcmp(FloatCC::Equal, a, b),
         Ty::String => {
@@ -135,7 +141,7 @@ pub(super) fn generate_list_equalities<M: Module>(
         };
         builder.ins().return_(&[result]);
         builder.seal_all_blocks();
-        builder.finalize();
+        builder.finalize(module.target_config());
         let mut context = cranelift_codegen::Context::for_function(function);
         if let Err(error) = module.define_function(id, &mut context) {
             diagnostics.error(format!("could not define list equality callback: {error}"));

@@ -1,3 +1,4 @@
+// TAG [SPARK-153]
 // TAG [SPARK-154]
 
 //! Rvalue lowering: MIR rvalues → Cranelift IR instructions.
@@ -7,7 +8,7 @@
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::types;
-use cranelift_codegen::ir::{InstBuilder, MemFlags, Value};
+use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value};
 use cranelift_module::Module;
 use spark_ast::{BinaryOp, UnaryOp};
 use spark_diagnostics::Diagnostics;
@@ -59,7 +60,7 @@ pub fn emit_rvalue<M: Module>(
                     fields,
                 );
                 return Some(if *op == BinaryOp::Ne {
-                    ctx.builder.ins().bxor_imm(equal, 1)
+                    ctx.builder.ins().bxor_imm_s(equal, 1)
                 } else {
                     equal
                 });
@@ -246,14 +247,14 @@ fn emit_string_comparison<M: Module>(
 
     let condition = match op {
         BinaryOp::Eq => return Some(result),
-        BinaryOp::Ne => return Some(ctx.builder.ins().bxor_imm(result, 1)),
+        BinaryOp::Ne => return Some(ctx.builder.ins().bxor_imm_s(result, 1)),
         BinaryOp::Lt => IntCC::SignedLessThan,
         BinaryOp::Le => IntCC::SignedLessThanOrEqual,
         BinaryOp::Gt => IntCC::SignedGreaterThan,
         BinaryOp::Ge => IntCC::SignedGreaterThanOrEqual,
         _ => unreachable!("checked String comparison"),
     };
-    Some(ctx.builder.ins().icmp_imm(condition, result, 0))
+    Some(ctx.builder.ins().icmp_imm_s(condition, result, 0))
 }
 
 pub(super) fn emit_borrowed_operand<M: Module>(
@@ -359,16 +360,24 @@ fn emit_constant<M: Module>(
                 let func_ref = module.declare_func_in_func(fid, ctx.builder.func);
                 let fn_ptr = ctx.builder.ins().func_addr(ctx.ptr_type, func_ref);
                 let null = ctx.builder.ins().iconst(ctx.ptr_type, 0);
-                ctx.builder.ins().store(MemFlags::new(), fn_ptr, addr, 0);
                 ctx.builder
                     .ins()
-                    .store(MemFlags::new(), null, addr, ctx.ptr_type.bytes() as i32);
+                    .store(MemFlagsData::new(), fn_ptr, addr, 0);
+                ctx.builder.ins().store(
+                    MemFlagsData::new(),
+                    null,
+                    addr,
+                    ctx.ptr_type.bytes() as i32,
+                );
             } else {
                 let null = ctx.builder.ins().iconst(ctx.ptr_type, 0);
-                ctx.builder.ins().store(MemFlags::new(), null, addr, 0);
-                ctx.builder
-                    .ins()
-                    .store(MemFlags::new(), null, addr, ctx.ptr_type.bytes() as i32);
+                ctx.builder.ins().store(MemFlagsData::new(), null, addr, 0);
+                ctx.builder.ins().store(
+                    MemFlagsData::new(),
+                    null,
+                    addr,
+                    ctx.ptr_type.bytes() as i32,
+                );
             }
             Some(addr)
         }
@@ -440,7 +449,7 @@ pub(super) fn emit_place_addr<M: Module>(
                     Ty::Struct(def_id) => {
                         let def_id = *def_id;
                         if let Some(offset) = ctx.layouts.field_offset(def_id, *field_name, table) {
-                            addr = ctx.builder.ins().iadd_imm(addr, i64::from(offset));
+                            addr = ctx.builder.ins().iadd_imm_s(addr, i64::from(offset));
                         }
                         // Update current type to the field's type.
                         if let Some(fields) = table.get_struct_fields(def_id) {
@@ -458,7 +467,7 @@ pub(super) fn emit_place_addr<M: Module>(
                             ctx.layouts
                                 .field_offset_for_type(unwrapped_id, *field_name, table)
                         {
-                            addr = ctx.builder.ins().iadd_imm(addr, i64::from(offset));
+                            addr = ctx.builder.ins().iadd_imm_s(addr, i64::from(offset));
                         }
                         // Update current type to the substituted field type.
                         if let Some(fields) = table.get_struct_fields(base) {
@@ -482,7 +491,7 @@ pub(super) fn emit_place_addr<M: Module>(
                             ctx.layouts
                                 .field_offset_for_type(unwrapped_id, *field_name, table)
                         {
-                            addr = ctx.builder.ins().iadd_imm(addr, i64::from(offset));
+                            addr = ctx.builder.ins().iadd_imm_s(addr, i64::from(offset));
                         }
                         if let Some((_, field_ty)) = fields.iter().find(|(n, _)| *n == *field_name)
                         {
@@ -494,7 +503,7 @@ pub(super) fn emit_place_addr<M: Module>(
                         if let Ok(index) = field_name.as_str().parse::<usize>() {
                             if index < elems.len() {
                                 let offset = ctx.layouts.tuple_field_offset(&elems, index, table);
-                                addr = ctx.builder.ins().iadd_imm(addr, i64::from(offset));
+                                addr = ctx.builder.ins().iadd_imm_s(addr, i64::from(offset));
                                 current_ty = elems[index];
                             }
                         }
@@ -529,7 +538,7 @@ pub(super) fn emit_place_addr<M: Module>(
                 let offset =
                     ctx.layouts
                         .variant_field_offset(enum_def_id, *variant, field_index, table);
-                addr = ctx.builder.ins().iadd_imm(addr, i64::from(offset));
+                addr = ctx.builder.ins().iadd_imm_s(addr, i64::from(offset));
                 current_ty = variant_fields[field_index].1;
             }
             Projection::Index(idx_local) => {
@@ -572,7 +581,7 @@ pub(super) fn emit_place_addr<M: Module>(
                 addr = ctx
                     .builder
                     .ins()
-                    .load(ctx.ptr_type, MemFlags::new(), addr, 0);
+                    .load(ctx.ptr_type, MemFlagsData::new(), addr, 0);
                 let (_, unwrapped_ty) = clif_types::unwrap_mutable(current_ty, table);
                 if let Ty::Ref { inner, .. } = unwrapped_ty {
                     current_ty = *inner;
@@ -585,14 +594,17 @@ pub(super) fn emit_place_addr<M: Module>(
                     // Since alignment is always a power of 2, align_to(1, a) == a.
                     let inner_layout = ctx.layouts.layout_of(*member_ty, table);
                     let payload_offset = inner_layout.align;
-                    addr = ctx.builder.ins().iadd_imm(addr, i64::from(payload_offset));
+                    addr = ctx
+                        .builder
+                        .ins()
+                        .iadd_imm_s(addr, i64::from(payload_offset));
                 } else {
                     // Union: use the union layout's payload offset.
                     let ul = ctx.layouts.union_layout_of(current_ty, table);
                     addr = ctx
                         .builder
                         .ins()
-                        .iadd_imm(addr, i64::from(ul.payload_offset));
+                        .iadd_imm_s(addr, i64::from(ul.payload_offset));
                 }
                 current_ty = *member_ty;
             }
@@ -857,7 +869,7 @@ fn emit_unaryop(
         }
         UnaryOp::Not => {
             // Boolean not: XOR with 1
-            ctx.builder.ins().bxor_imm(val, 1)
+            ctx.builder.ins().bxor_imm_s(val, 1)
         }
         UnaryOp::BitNot => ctx.builder.ins().bnot(val),
     }
@@ -931,8 +943,10 @@ fn emit_aggregate<M: Module>(
                         // val is a pointer to the source data; memcpy into the struct.
                         let ft = field_ty.unwrap();
                         let field_layout = ctx.layouts.layout_of(ft, table);
-                        let field_addr =
-                            ctx.builder.ins().iadd_imm(dest_addr, i64::from(field_off));
+                        let field_addr = ctx
+                            .builder
+                            .ins()
+                            .iadd_imm_s(dest_addr, i64::from(field_off));
                         let config = module.target_config();
                         ctx.builder.emit_small_memory_copy(
                             config,
@@ -942,7 +956,7 @@ fn emit_aggregate<M: Module>(
                             1,
                             1,
                             true,
-                            MemFlags::new(),
+                            MemFlagsData::new(),
                         );
                     }
                 }
@@ -1000,7 +1014,7 @@ fn emit_aggregate<M: Module>(
                     }
                     let offset = ctx.layouts.tuple_field_offset(fields, index, table);
                     if let Some(value) = emit_operand(ctx, operand, ecx, module) {
-                        let field = ctx.builder.ins().iadd_imm(dest_addr, i64::from(offset));
+                        let field = ctx.builder.ins().iadd_imm_s(dest_addr, i64::from(offset));
                         if abi::is_scalar(ty, table) {
                             ctx.store(value, field, 0);
                         } else {
@@ -1012,7 +1026,7 @@ fn emit_aggregate<M: Module>(
                                 1,
                                 1,
                                 true,
-                                MemFlags::new(),
+                                MemFlagsData::new(),
                             );
                         }
                     }
@@ -1307,7 +1321,7 @@ fn emit_closure_construction<M: Module>(
         let dtor_ref = module.declare_func_in_func(dtor_func_id, ctx.builder.func);
         let dtor_addr = ctx.builder.ins().func_addr(ctx.ptr_type, dtor_ref);
         ctx.builder.ins().store(
-            MemFlags::new(),
+            MemFlagsData::new(),
             dtor_addr,
             env_ptr,
             spark_abi::ENV_DTOR_OFFSET as i32,
@@ -1325,14 +1339,14 @@ fn emit_closure_construction<M: Module>(
         let offset = capture_offsets[i] + spark_abi::ENV_CAPTURES_OFFSET;
         if abi::is_scalar(cap_ty, table) {
             ctx.builder.ins().store(
-                MemFlags::new(),
+                MemFlagsData::new(),
                 val,
                 env_ptr,
                 i32::try_from(offset).unwrap_or(0),
             );
         } else {
             // Aggregate capture — memcpy from val (address) to env_ptr + offset.
-            let dest = ctx.builder.ins().iadd_imm(env_ptr, i64::from(offset));
+            let dest = ctx.builder.ins().iadd_imm_s(env_ptr, i64::from(offset));
             let layout = ctx.layouts.layout_of(cap_ty, table);
             let config = module.target_config();
             ctx.builder.emit_small_memory_copy(
@@ -1343,7 +1357,7 @@ fn emit_closure_construction<M: Module>(
                 1,
                 1,
                 true,
-                MemFlags::new(),
+                MemFlagsData::new(),
             );
         }
     }
@@ -1359,9 +1373,9 @@ fn emit_closure_construction<M: Module>(
     // Store (fn_ptr, env_ptr) into the destination fat pointer slot.
     ctx.builder
         .ins()
-        .store(MemFlags::new(), fn_ptr, dest_addr, 0);
+        .store(MemFlagsData::new(), fn_ptr, dest_addr, 0);
     ctx.builder.ins().store(
-        MemFlags::new(),
+        MemFlagsData::new(),
         env_ptr,
         dest_addr,
         ctx.ptr_type.bytes() as i32,
@@ -1449,7 +1463,7 @@ fn emit_optional_lookup_result<M: Module>(
         0_u8,
         u64::from(ul.layout.size),
         1,
-        MemFlags::new(),
+        MemFlagsData::new(),
     );
     ctx.builder.ins().jump(join_block, &[]);
 
@@ -1463,7 +1477,7 @@ fn emit_optional_lookup_result<M: Module>(
     let payload_addr = ctx
         .builder
         .ins()
-        .iadd_imm(dest_addr, i64::from(ul.payload_offset));
+        .iadd_imm_s(dest_addr, i64::from(ul.payload_offset));
     if abi::is_scalar(value_ty, table) {
         let clif_ty =
             abi::spark_type_to_clif(value_ty, table, ctx.ptr_type).unwrap_or(ctx.ptr_type);
@@ -1480,7 +1494,7 @@ fn emit_optional_lookup_result<M: Module>(
             1,
             1,
             true,
-            MemFlags::new(),
+            MemFlagsData::new(),
         );
     }
     if spark_drop::needs_drop(value_ty, table) {
@@ -1517,7 +1531,7 @@ fn list_lookup_index(ctx: &mut FunctionContext<'_>, value: Value, signed: bool) 
 
     // No list length can exceed this miss index.
     let miss = ctx.builder.ins().iconst(types::I64, -1);
-    let negative = ctx.builder.ins().icmp_imm(
+    let negative = ctx.builder.ins().icmp_imm_s(
         cranelift_codegen::ir::condcodes::IntCC::SignedLessThan,
         value,
         0,
@@ -1570,7 +1584,7 @@ fn emit_union_construction<M: Module>(
             let payload_addr = ctx
                 .builder
                 .ins()
-                .iadd_imm(dest_addr, i64::from(ul.payload_offset));
+                .iadd_imm_s(dest_addr, i64::from(ul.payload_offset));
             if abi::is_scalar(member_ty, table) {
                 ctx.store(val, payload_addr, 0);
             } else {
@@ -1585,7 +1599,7 @@ fn emit_union_construction<M: Module>(
                     1,
                     1,
                     true,
-                    MemFlags::new(),
+                    MemFlagsData::new(),
                 );
             }
         }

@@ -1,3 +1,4 @@
+// TAG [SPARK-153]
 // TAG [SPARK-117]
 //! Cranelift code generation backend.
 //!
@@ -15,7 +16,7 @@ pub mod emit_term;
 pub mod runtime;
 pub mod types;
 
-use cranelift_codegen::ir::{Function, InstBuilder, MemFlags};
+use cranelift_codegen::ir::{Function, InstBuilder, MemFlagsData};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context as ClifContext;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -283,7 +284,7 @@ impl CraneliftBackend {
                 builder.ins().return_(&results);
 
                 builder.seal_all_blocks();
-                builder.finalize();
+                builder.finalize(self.module.target_config());
             }
 
             let mut clif_ctx = ClifContext::for_function(func);
@@ -386,7 +387,7 @@ impl CraneliftBackend {
                     offset = align_to_u32(offset, cap_layout.align);
 
                     if spark_drop::needs_drop(*cap_ty, table) {
-                        let addr = builder.ins().iadd_imm(env_ptr, i64::from(offset));
+                        let addr = builder.ins().iadd_imm_s(env_ptr, i64::from(offset));
                         let value =
                             drop_glue::rc_value_at(&mut builder, addr, *cap_ty, table, ptr_type);
                         drop_glue::emit_typed_drop(
@@ -405,7 +406,7 @@ impl CraneliftBackend {
 
                 builder.ins().return_(&[]);
                 builder.seal_all_blocks();
-                builder.finalize();
+                builder.finalize(self.module.target_config());
             }
 
             let mut clif_ctx = ClifContext::for_function(func);
@@ -656,7 +657,7 @@ impl CraneliftBackend {
                         1,
                         1,
                         true,
-                        MemFlags::new(),
+                        MemFlagsData::new(),
                     );
                 } else {
                     fctx.write_local(local, param_val);
@@ -683,7 +684,7 @@ impl CraneliftBackend {
                         {
                             let val = fctx.builder.ins().load(
                                 clif_ty,
-                                MemFlags::new(),
+                                MemFlagsData::new(),
                                 env_ptr_val,
                                 i32::try_from(offset).unwrap_or(0),
                             );
@@ -691,7 +692,10 @@ impl CraneliftBackend {
                         }
                     } else if let LocalStorage::StackSlot(slot, size) = fctx.local_storage(local) {
                         // Aggregate capture — memcpy from env to local's stack slot.
-                        let src = fctx.builder.ins().iadd_imm(env_ptr_val, i64::from(offset));
+                        let src = fctx
+                            .builder
+                            .ins()
+                            .iadd_imm_s(env_ptr_val, i64::from(offset));
                         let dest = fctx.builder.ins().stack_addr(fctx.ptr_type, slot, 0);
                         let config = self.module.target_config();
                         fctx.builder.emit_small_memory_copy(
@@ -702,7 +706,7 @@ impl CraneliftBackend {
                             1,
                             1,
                             true,
-                            MemFlags::new(),
+                            MemFlagsData::new(),
                         );
                     }
 
@@ -766,7 +770,7 @@ impl CraneliftBackend {
 
         // Finalize.
         fctx.builder.seal_all_blocks();
-        fctx.builder.finalize();
+        fctx.builder.finalize(self.module.target_config());
 
         // Compile and define.
         let mut clif_ctx = ClifContext::for_function(func);
@@ -907,7 +911,7 @@ impl CodegenBackend for CraneliftBackend {
         // Phase 4: Emit the object file.
         let is_macos = matches!(
             self.module.isa().triple().operating_system,
-            target_lexicon::OperatingSystem::Darwin
+            target_lexicon::OperatingSystem::Darwin(_)
                 | target_lexicon::OperatingSystem::MacOSX { .. }
         );
 
@@ -916,8 +920,8 @@ impl CodegenBackend for CraneliftBackend {
         if is_macos {
             let mut build_version = object::write::MachOBuildVersion::default();
             build_version.platform = object::macho::PLATFORM_MACOS;
-            build_version.minos = 0x000B_0000; // macOS 11.0.0 (Big Sur — minimum for arm64)
-            build_version.sdk = 0x000B_0000; // macOS 11.0.0 SDK — matches minos
+            build_version.minos = object::macho::Version::new(11, 0, 0); // macOS 11.0.0 (Big Sur — minimum for arm64)
+            build_version.sdk = build_version.minos;
             product.object.set_macho_build_version(build_version);
         }
 

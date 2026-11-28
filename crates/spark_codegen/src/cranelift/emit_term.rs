@@ -1,3 +1,4 @@
+// TAG [SPARK-153]
 // TAG [SPARK-117]
 // TAG [SPARK-148]
 // TAG [SPARK-154]
@@ -7,7 +8,7 @@
 //! Handles `Goto`, `Return`, `SwitchInt`, `Call`, and `Unreachable` terminators.
 
 use cranelift_codegen::ir::types;
-use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlags, Signature, TrapCode, Value};
+use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Signature, TrapCode, Value};
 use cranelift_module::{FuncId, Linkage, Module};
 use spark_diagnostics::{Diagnostic, Diagnostics};
 use spark_intern::kw;
@@ -54,7 +55,7 @@ pub fn emit_terminator<M: Module>(
                         1,
                         1,
                         true,
-                        MemFlags::new(),
+                        MemFlagsData::new(),
                     );
                 }
                 ctx.builder.ins().return_(&[]);
@@ -401,10 +402,10 @@ fn emit_intrinsic_call<M: Module>(
             let fn_ptr = ctx
                 .builder
                 .ins()
-                .load(ctx.ptr_type, MemFlags::new(), fat_ptr, 0);
+                .load(ctx.ptr_type, MemFlagsData::new(), fat_ptr, 0);
             let env_ptr = ctx.builder.ins().load(
                 ctx.ptr_type,
-                MemFlags::new(),
+                MemFlagsData::new(),
                 fat_ptr,
                 ctx.ptr_type.bytes() as i32,
             );
@@ -433,10 +434,10 @@ fn emit_intrinsic_call<M: Module>(
             let fn_ptr = ctx
                 .builder
                 .ins()
-                .load(ctx.ptr_type, MemFlags::new(), fat_ptr, 0);
+                .load(ctx.ptr_type, MemFlagsData::new(), fat_ptr, 0);
             let env_ptr = ctx.builder.ins().load(
                 ctx.ptr_type,
-                MemFlags::new(),
+                MemFlagsData::new(),
                 fat_ptr,
                 ctx.ptr_type.bytes() as i32,
             );
@@ -496,20 +497,20 @@ fn emit_intrinsic_call<M: Module>(
             let map_fn = ctx
                 .builder
                 .ins()
-                .load(ctx.ptr_type, MemFlags::new(), mapper_fp, 0);
+                .load(ctx.ptr_type, MemFlagsData::new(), mapper_fp, 0);
             let map_env = ctx.builder.ins().load(
                 ctx.ptr_type,
-                MemFlags::new(),
+                MemFlagsData::new(),
                 mapper_fp,
                 ctx.ptr_type.bytes() as i32,
             );
-            let reduce_fn = ctx
-                .builder
-                .ins()
-                .load(ctx.ptr_type, MemFlags::new(), combiner_fp, 0);
+            let reduce_fn =
+                ctx.builder
+                    .ins()
+                    .load(ctx.ptr_type, MemFlagsData::new(), combiner_fp, 0);
             let reduce_env = ctx.builder.ins().load(
                 ctx.ptr_type,
-                MemFlags::new(),
+                MemFlagsData::new(),
                 combiner_fp,
                 ctx.ptr_type.bytes() as i32,
             );
@@ -788,10 +789,10 @@ fn emit_parallel_call<M: Module>(
     let fn_ptr = ctx
         .builder
         .ins()
-        .load(ctx.ptr_type, MemFlags::new(), fat_ptr_addr, 0);
+        .load(ctx.ptr_type, MemFlagsData::new(), fat_ptr_addr, 0);
     let env_ptr = ctx.builder.ins().load(
         ctx.ptr_type,
-        MemFlags::new(),
+        MemFlagsData::new(),
         fat_ptr_addr,
         ctx.ptr_type.bytes() as i32,
     );
@@ -935,10 +936,10 @@ fn emit_parallel_map_reduce_call<M: Module>(
     let map_fn = ctx
         .builder
         .ins()
-        .load(ctx.ptr_type, MemFlags::new(), mapper_fat_ptr, 0);
+        .load(ctx.ptr_type, MemFlagsData::new(), mapper_fat_ptr, 0);
     let map_env = ctx.builder.ins().load(
         ctx.ptr_type,
-        MemFlags::new(),
+        MemFlagsData::new(),
         mapper_fat_ptr,
         ctx.ptr_type.bytes() as i32,
     );
@@ -947,10 +948,10 @@ fn emit_parallel_map_reduce_call<M: Module>(
     let reduce_fn = ctx
         .builder
         .ins()
-        .load(ctx.ptr_type, MemFlags::new(), combiner_fat_ptr, 0);
+        .load(ctx.ptr_type, MemFlagsData::new(), combiner_fat_ptr, 0);
     let reduce_env = ctx.builder.ins().load(
         ctx.ptr_type,
-        MemFlags::new(),
+        MemFlagsData::new(),
         combiner_fat_ptr,
         ctx.ptr_type.bytes() as i32,
     );
@@ -1081,10 +1082,10 @@ fn emit_spawn_call<M: Module>(
     let fn_ptr = ctx
         .builder
         .ins()
-        .load(ctx.ptr_type, MemFlags::new(), fat_ptr_addr, 0);
+        .load(ctx.ptr_type, MemFlagsData::new(), fat_ptr_addr, 0);
     let env_ptr = ctx.builder.ins().load(
         ctx.ptr_type,
-        MemFlags::new(),
+        MemFlagsData::new(),
         fat_ptr_addr,
         ctx.ptr_type.bytes() as i32,
     );
@@ -1237,7 +1238,7 @@ fn try_emit_coop_spawn<M: Module>(
 
     let environment = ctx.builder.ins().load(
         ctx.ptr_type,
-        MemFlags::new(),
+        MemFlagsData::new(),
         closure,
         ctx.ptr_type.bytes() as i32,
     );
@@ -1258,9 +1259,9 @@ fn try_emit_coop_spawn<M: Module>(
                     let clif_ty = abi::spark_type_to_clif(capture_ty, table, ctx.ptr_type)?;
                     ctx.builder
                         .ins()
-                        .load(clif_ty, MemFlags::new(), environment, offset as i32)
+                        .load(clif_ty, MemFlagsData::new(), environment, offset as i32)
                 } else {
-                    ctx.builder.ins().iadd_imm(environment, i64::from(offset))
+                    ctx.builder.ins().iadd_imm_s(environment, i64::from(offset))
                 };
                 (value, true)
             }
@@ -1319,10 +1320,10 @@ fn try_emit_coop_spawn<M: Module>(
         if abi::is_scalar(ty, table) {
             ctx.builder
                 .ins()
-                .store(MemFlags::new(), value, state_ptr, offset as i32);
+                .store(MemFlagsData::new(), value, state_ptr, offset as i32);
         } else {
             let size = ctx.layouts.layout_of(ty, table).size;
-            let dest = ctx.builder.ins().iadd_imm(state_ptr, i64::from(offset));
+            let dest = ctx.builder.ins().iadd_imm_s(state_ptr, i64::from(offset));
             ctx.builder.emit_small_memory_copy(
                 module.target_config(),
                 dest,
@@ -1331,7 +1332,7 @@ fn try_emit_coop_spawn<M: Module>(
                 1,
                 1,
                 true,
-                MemFlags::new(),
+                MemFlagsData::new(),
             );
         }
     }
@@ -1455,7 +1456,7 @@ fn emit_await_call<M: Module>(
         let result_val = ctx
             .builder
             .ins()
-            .load(clif_ty, MemFlags::new(), result_ptr, 0);
+            .load(clif_ty, MemFlagsData::new(), result_ptr, 0);
         if abi::is_scalar(dest_ty_id, table) && spark_drop::needs_drop(dest_ty_id, table) {
             super::drop_glue::emit_typed_retain(
                 &mut ctx.builder,
@@ -1653,7 +1654,7 @@ fn emit_builtin_method<M: Module>(
                 let (address, _) = emit_rvalue::emit_place_addr(ctx, place, table, module);
                 ctx.builder
                     .ins()
-                    .store(MemFlags::new(), cow_ptr, address, 0);
+                    .store(MemFlagsData::new(), cow_ptr, address, 0);
             }
         }
 
@@ -1759,7 +1760,7 @@ fn emit_builtin_method<M: Module>(
                 let val = ctx
                     .builder
                     .ins()
-                    .load(clif_ty, MemFlags::new(), result_ptr, 0);
+                    .load(clif_ty, MemFlagsData::new(), result_ptr, 0);
                 if destination.projections.is_empty() {
                     ctx.write_local(destination.local, val);
                 }
@@ -1972,18 +1973,8 @@ fn emit_indirect_call<M: Module>(
     let fat_ptr_addr = func_val?;
 
     // Load fn_ptr and env_ptr from the fat pointer.
-    let fn_ptr = ctx.builder.ins().load(
-        ctx.ptr_type,
-        cranelift_codegen::ir::MemFlags::new(),
-        fat_ptr_addr,
-        0,
-    );
-    let env_ptr = ctx.builder.ins().load(
-        ctx.ptr_type,
-        cranelift_codegen::ir::MemFlags::new(),
-        fat_ptr_addr,
-        ctx.ptr_type.bytes() as i32,
-    );
+    let fn_ptr = ctx.load(ctx.ptr_type, fat_ptr_addr, 0);
+    let env_ptr = ctx.load(ctx.ptr_type, fat_ptr_addr, ctx.ptr_type.bytes() as i32);
 
     // Build signature: (env_ptr, ...args) -> ret
     let dest_ty = ctx.local_type_id(destination.local);
@@ -2021,18 +2012,8 @@ fn emit_indirect_call_sret<M: Module>(
     let Some(fat_ptr_addr) = func_val else { return };
 
     // Load fn_ptr and env_ptr from the fat pointer.
-    let fn_ptr = ctx.builder.ins().load(
-        ctx.ptr_type,
-        cranelift_codegen::ir::MemFlags::new(),
-        fat_ptr_addr,
-        0,
-    );
-    let env_ptr = ctx.builder.ins().load(
-        ctx.ptr_type,
-        cranelift_codegen::ir::MemFlags::new(),
-        fat_ptr_addr,
-        ctx.ptr_type.bytes() as i32,
-    );
+    let fn_ptr = ctx.load(ctx.ptr_type, fat_ptr_addr, 0);
+    let env_ptr = ctx.load(ctx.ptr_type, fat_ptr_addr, ctx.ptr_type.bytes() as i32);
 
     // Build signature: (sret_ptr, env_ptr, ...args) -> void
     let mut sig = Signature::new(module.isa().default_call_conv());
@@ -2204,7 +2185,7 @@ mod frame_mutation_tests {
         ctx.builder.switch_to_block(target);
         ctx.builder.ins().return_(&[]);
         ctx.builder.seal_all_blocks();
-        ctx.builder.finalize();
+        ctx.builder.finalize(backend.module.target_config());
         assert!(
             installed,
             "a projected owner must receive the detached COW pointer"

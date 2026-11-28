@@ -3,10 +3,11 @@
 //! Wraps a Cranelift [`FunctionBuilder`] with MIR-specific state: local
 //! variable mappings, block mappings, and helpers for emitting common patterns.
 
-use cranelift_codegen::entity::EntityRef;
+// TAG [SPARK-153]
+
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{
-    Block, InstBuilder, MemFlags, StackSlotData, StackSlotKind, Type as ClifType, Value,
+    Block, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, Type as ClifType, Value,
 };
 use cranelift_frontend::{FunctionBuilder, Variable};
 use cranelift_module::FuncId;
@@ -105,7 +106,6 @@ impl<'a> FunctionContext<'a> {
 
         // Declare locals.
         let mut locals = Vec::with_capacity(mir_func.locals.len());
-        let mut next_var = 0usize;
         let address_taken = mir_func.address_taken_locals();
 
         for local_decl in &mir_func.locals {
@@ -125,9 +125,7 @@ impl<'a> FunctionContext<'a> {
                     ));
                     locals.push(LocalStorage::ScalarSlot(slot, clif_ty));
                 } else {
-                    let var = Variable::new(next_var);
-                    next_var += 1;
-                    builder.declare_var(var, clif_ty);
+                    let var = builder.declare_var(clif_ty);
                     locals.push(LocalStorage::Var(var, clif_ty));
                 }
             } else {
@@ -214,13 +212,17 @@ impl<'a> FunctionContext<'a> {
 
     /// Stores a value at a memory address.
     pub fn store(&mut self, val: Value, addr: Value, offset: i32) {
-        self.builder.ins().store(MemFlags::new(), val, addr, offset);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), val, addr, offset);
     }
 
     /// Loads a value from a memory address.
     #[must_use]
     pub fn load(&mut self, ty: ClifType, addr: Value, offset: i32) -> Value {
-        self.builder.ins().load(ty, MemFlags::new(), addr, offset)
+        self.builder
+            .ins()
+            .load(ty, MemFlagsData::new(), addr, offset)
     }
 
     /// Returns the type ID of a MIR local.
