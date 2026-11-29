@@ -2,7 +2,7 @@
 
 //! Statement lowering: MIR statements → Cranelift IR.
 
-use cranelift_codegen::ir::{types, FuncRef, InstBuilder, MemFlags, Value};
+use cranelift_codegen::ir::{types, FuncRef, InstBuilder, MemFlagsData, Value};
 use cranelift_module::Module;
 use spark_diagnostics::{Diagnostic, Diagnostics, Label};
 use spark_mir::{Local, Operand, Place, Statement};
@@ -51,7 +51,7 @@ pub fn emit_statement<M: Module>(
                         0_u8,
                         u64::from(size),
                         1,
-                        MemFlags::new(),
+                        MemFlagsData::new(),
                     );
                     return;
                 }
@@ -75,7 +75,7 @@ pub fn emit_statement<M: Module>(
                             1,    // dest align
                             1,    // src align
                             true, // non-overlapping
-                            MemFlags::new(),
+                            MemFlagsData::new(),
                         );
                     } else {
                         // Scalar local assignment.
@@ -86,7 +86,9 @@ pub fn emit_statement<M: Module>(
                     let (dest_addr, place_ty) =
                         emit_rvalue::emit_place_addr(ctx, place, table, module);
                     if crate::abi::is_scalar(place_ty, table) {
-                        ctx.builder.ins().store(MemFlags::new(), val, dest_addr, 0);
+                        ctx.builder
+                            .ins()
+                            .store(MemFlagsData::new(), val, dest_addr, 0);
                     } else {
                         // Aggregate projected write — memcpy.
                         let size = ctx.layouts.layout_of(place_ty, table).size;
@@ -99,7 +101,7 @@ pub fn emit_statement<M: Module>(
                             1,
                             1,
                             true,
-                            MemFlags::new(),
+                            MemFlagsData::new(),
                         );
                     }
                 }
@@ -255,7 +257,9 @@ fn detach_collection(
     let call = ctx.builder.ins().call(cow, &[collection]);
     let detached = ctx.builder.inst_results(call)[0];
     if let Some(slot) = owner {
-        ctx.builder.ins().store(MemFlags::new(), detached, slot, 0);
+        ctx.builder
+            .ins()
+            .store(MemFlagsData::new(), detached, slot, 0);
     } else {
         ctx.write_local(root, detached);
     }

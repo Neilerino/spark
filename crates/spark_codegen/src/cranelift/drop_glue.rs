@@ -8,7 +8,7 @@
 //! It also provides [`DropGlueGenerator`] for generating per-type collection
 //! element behavior functions.
 
-use cranelift_codegen::ir::{InstBuilder, MemFlags, Type as ClifType, Value};
+use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Type as ClifType, Value};
 use cranelift_frontend::{FunctionBuilder, Switch};
 use cranelift_module::{FuncId, Module};
 use rustc_hash::FxHashMap;
@@ -65,10 +65,12 @@ pub fn emit_typed_drop<M: Module>(
         Ty::Function { .. } => {
             // Function fat pointer: (fn_ptr, env_ptr).
             // Load env_ptr from the second slot and call __spark_env_rc_dec.
-            let env_ptr =
-                builder
-                    .ins()
-                    .load(ptr_type, MemFlags::new(), ptr_val, ptr_type.bytes() as i32);
+            let env_ptr = builder.ins().load(
+                ptr_type,
+                MemFlagsData::new(),
+                ptr_val,
+                ptr_type.bytes() as i32,
+            );
             let func_ref = module.declare_func_in_func(stubs.env_rc_dec, builder.func);
             builder.ins().call(func_ref, &[env_ptr]);
         }
@@ -138,10 +140,12 @@ pub fn emit_typed_retain<M: Module>(
         let func_ref = module.declare_func_in_func(stubs.rc_inc, builder.func);
         builder.ins().call(func_ref, &[ptr_val]);
     } else if matches!(ty, Ty::Function { .. }) {
-        let env_ptr =
-            builder
-                .ins()
-                .load(ptr_type, MemFlags::new(), ptr_val, ptr_type.bytes() as i32);
+        let env_ptr = builder.ins().load(
+            ptr_type,
+            MemFlagsData::new(),
+            ptr_val,
+            ptr_type.bytes() as i32,
+        );
         let func_ref = module.declare_func_in_func(stubs.rc_inc, builder.func);
         builder.ins().call(func_ref, &[env_ptr]);
     } else if let Ty::Tuple(fields) = ty {
@@ -197,7 +201,7 @@ pub(super) fn rc_value_at(
     ptr_type: ClifType,
 ) -> Value {
     if abi::is_scalar(ty, table) {
-        builder.ins().load(ptr_type, MemFlags::new(), slot, 0)
+        builder.ins().load(ptr_type, MemFlagsData::new(), slot, 0)
     } else {
         slot
     }
@@ -224,7 +228,7 @@ fn emit_struct_rc<M: Module>(
     let layout = LayoutCache::new(ptr_type.bytes()).applied_struct_layout_of(ty, table);
     for ((_, field), offset) in fields.into_iter().zip(layout.field_offsets) {
         if spark_drop::needs_drop(field, table) {
-            let address = builder.ins().iadd_imm(slot, i64::from(offset));
+            let address = builder.ins().iadd_imm_s(slot, i64::from(offset));
             let value = rc_value_at(builder, address, field, table, ptr_type);
             emit_field(builder, value, field, table, stubs, module, ptr_type);
         }
@@ -246,7 +250,7 @@ fn emit_tuple_rc<M: Module>(
     for (index, &field) in fields.iter().enumerate() {
         if spark_drop::needs_drop(field, table) {
             let offset = layouts.tuple_field_offset(fields, index, table);
-            let address = builder.ins().iadd_imm(slot, i64::from(offset));
+            let address = builder.ins().iadd_imm_s(slot, i64::from(offset));
             let value = rc_value_at(builder, address, field, table, ptr_type);
             emit_field(builder, value, field, table, stubs, module, ptr_type);
         }
@@ -274,7 +278,7 @@ fn emit_union_rc<M: Module>(
     let layout = LayoutCache::new(ptr_type.bytes()).union_layout_of(ty, table);
     let payload = builder
         .ins()
-        .iadd_imm(slot, i64::from(layout.payload_offset));
+        .iadd_imm_s(slot, i64::from(layout.payload_offset));
     if layout.tag_size == 0 {
         for (_, member) in droppable {
             let value = rc_value_at(builder, payload, member, table, ptr_type);
@@ -296,7 +300,7 @@ fn emit_union_rc<M: Module>(
     }
     let done = builder.create_block();
     let tag_type = clif_types::int_type_for_bytes(layout.tag_size);
-    let tag = builder.ins().load(tag_type, MemFlags::new(), slot, 0);
+    let tag = builder.ins().load(tag_type, MemFlagsData::new(), slot, 0);
     switch.emit(builder, tag, done);
     for (block, member) in branches {
         builder.switch_to_block(block);
@@ -430,7 +434,7 @@ impl DropGlueGenerator {
 
             builder.ins().return_(&[]);
             builder.seal_all_blocks();
-            builder.finalize();
+            builder.finalize(module.target_config());
         }
 
         let mut clif_ctx = cranelift_codegen::Context::for_function(func);
@@ -485,7 +489,7 @@ impl DropGlueGenerator {
 
             builder.ins().return_(&[]);
             builder.seal_all_blocks();
-            builder.finalize();
+            builder.finalize(module.target_config());
         }
 
         let mut clif_ctx = cranelift_codegen::Context::for_function(func);

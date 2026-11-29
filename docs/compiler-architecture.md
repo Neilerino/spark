@@ -41,10 +41,10 @@ Run these from the repository root with the toolchain in [rust-toolchain.toml](.
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --all-features --workspace -- -D warnings
-cargo test --all-features --workspace --exclude spark_driver
-cargo build -p spark_driver -p spark_runtime
-SPARK_RUNTIME_DIR=target/debug cargo test --all-features -p spark_driver --test e2e -- --test-threads=1
+cargo clippy --locked --all-features --workspace -- -D warnings
+cargo test --locked --all-features --workspace --exclude spark_driver
+cargo build --locked -p spark_driver -p spark_runtime
+SPARK_RUNTIME_DIR=target/debug cargo test --locked --all-features -p spark_driver --test e2e -- --test-threads=1
 ```
 
 Use [driver tests](../crates/spark_driver/tests/e2e.rs) for behavior that crosses stages, including emitted diagnostics and native execution. Use tests in the owning crate for representation invariants or phase-local regressions. For changes to optimization or native lowering, exercise both default compilation and `--no-opt` when the behavior should agree.
