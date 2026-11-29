@@ -907,6 +907,11 @@ impl CodegenBackend for CraneliftBackend {
             }
         }
 
+        // A failed function can leave a declaration without a definition.
+        if diagnostics.has_errors() {
+            return Vec::new();
+        }
+
         // Phase 4: Emit the object file.
         let is_macos = matches!(
             self.module.isa().triple().operating_system,
