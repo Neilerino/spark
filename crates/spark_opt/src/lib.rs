@@ -1,5 +1,3 @@
-// TAG [SPARK-153]
-
 //! Spark-specific MIR optimizations. Cranelift optimizes scalar operations
 //! and control flow during native code generation.
 

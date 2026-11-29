@@ -1,7 +1,5 @@
 //! Equality for stored values and collection slot callbacks.
 
-// TAG [SPARK-153]
-
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     types, AbiParam, FuncRef, Function, InstBuilder, MemFlagsData, Type, UserFuncName, Value,

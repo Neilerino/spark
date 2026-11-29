@@ -2,7 +2,7 @@
 
 Use [Linear](https://linear.app/neilwaddenpersonal/project/spark-f367ea1ad80c) for scope and status. Read the issue and check the current implementation and tests before changing behavior.
 
-Give new issues a `[SPARK-NNN]` title prefix, label, and priority. Cross-reference the issue with a `// TAG [SPARK-NNN]` comment in affected source files. Put research deliverables in `tasks/research/SPARK-NNN.md`.
+Give new issues a `[SPARK-NNN]` title prefix, label, and priority. Put research deliverables in `tasks/research/SPARK-NNN.md`.
 
 ## Language changes
 

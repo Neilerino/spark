@@ -1,4 +1,3 @@
-// TAG [SPARK-153]
 // TAG [SPARK-127]
 
 import spark.sys { args }
