@@ -6573,6 +6573,8 @@ fn future_cooperative_await_preserves_its_owned_handle() {
 // TAG [SPARK-117]
 mod cooperative_codegen;
 
+mod switch_dispatch;
+
 #[test]
 fn cooperative_spawn_preserves_actual_argument_bindings_and_wrapper_effects() {
     for (fixture, expected) in [

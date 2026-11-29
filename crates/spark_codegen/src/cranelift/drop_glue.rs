@@ -438,13 +438,9 @@ impl DropGlueGenerator {
         }
 
         let mut clif_ctx = cranelift_codegen::Context::for_function(func);
-        #[allow(clippy::default_trait_access)]
-        clif_ctx
-            .compile(module.isa(), &mut Default::default())
-            .unwrap_or_else(|e| panic!("ICE: codegen error in elem dtor '{dtor_name}': {e:?}"));
         module
             .define_function(dtor_func_id, &mut clif_ctx)
-            .unwrap_or_else(|e| panic!("ICE: failed to define elem dtor '{dtor_name}': {e}"));
+            .unwrap_or_else(|e| panic!("ICE: failed to define elem dtor '{dtor_name}': {e:?}"));
 
         dtor_func_id
     }
@@ -493,13 +489,9 @@ impl DropGlueGenerator {
         }
 
         let mut clif_ctx = cranelift_codegen::Context::for_function(func);
-        #[allow(clippy::default_trait_access)]
-        clif_ctx
-            .compile(module.isa(), &mut Default::default())
-            .unwrap_or_else(|e| panic!("ICE: codegen error in elem retain '{retain_name}': {e:?}"));
         module
             .define_function(retain_func_id, &mut clif_ctx)
-            .unwrap_or_else(|e| panic!("ICE: failed to define elem retain '{retain_name}': {e}"));
+            .unwrap_or_else(|e| panic!("ICE: failed to define elem retain '{retain_name}': {e:?}"));
 
         retain_func_id
     }
