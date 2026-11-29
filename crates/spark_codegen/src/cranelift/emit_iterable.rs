@@ -1,7 +1,5 @@
 //! Materializes owned list snapshots of hash collections.
 
-// TAG [SPARK-153]
-
 use cranelift_codegen::ir::{types, InstBuilder, StackSlotData, StackSlotKind, Value};
 use cranelift_module::Module;
 use spark_mir::Local;

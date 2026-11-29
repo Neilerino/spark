@@ -1,5 +1,3 @@
-// TAG [SPARK-153]
-
 import spark.sys { args }
 
 fn main(): Int {

@@ -1,5 +1,3 @@
-// TAG [SPARK-153]
-
 use super::*;
 use crate::{layout::LayoutCache, TargetSpec};
 use cranelift_codegen::ir::{Function, Opcode};

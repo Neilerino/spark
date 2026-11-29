@@ -1,5 +1,3 @@
-// TAG [SPARK-153]
-
 use std::fs;
 use std::process::Command;
 

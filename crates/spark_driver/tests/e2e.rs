@@ -445,7 +445,6 @@ fn signed_division_remainder() {
     }
 }
 
-// TAG [SPARK-153]
 #[test]
 fn constant_integer_divisors_across_widths() {
     let fixture = "run-pass/basics/constant_integer_divisors.spark";
@@ -6593,7 +6592,6 @@ fn future_cooperative_await_preserves_its_owned_handle() {
 // TAG [SPARK-117]
 mod cooperative_codegen;
 
-// TAG [SPARK-153]
 mod switch_dispatch;
 
 #[test]
