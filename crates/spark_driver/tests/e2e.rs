@@ -6573,7 +6573,6 @@ fn future_cooperative_await_preserves_its_owned_handle() {
 // TAG [SPARK-117]
 mod cooperative_codegen;
 
-// TAG [SPARK-153]
 mod switch_dispatch;
 
 #[test]
