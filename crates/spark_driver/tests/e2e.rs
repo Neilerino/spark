@@ -445,6 +445,22 @@ fn signed_division_remainder() {
     }
 }
 
+#[test]
+fn constant_integer_divisors_across_widths() {
+    let fixture = "run-pass/basics/constant_integer_divisors.spark";
+    for (argument, expected) in [
+        ("x", "-2\n-1\n1\n-2\n-1\n-3\n613566754\n3\n"),
+        ("xxxxxxxxxxxxx", "1\n2\n-1\n0\n1\n1\n613566756\n1\n"),
+    ] {
+        for mode in [&[][..], &["--no-opt"][..]] {
+            let args = [mode, &["--", argument]].concat();
+            let output = run_spark_with_args(fixture, &args);
+            assert_eq!(output.exit_code, 0, "{args:?}: {}", output.stderr);
+            assert_eq!(output.stdout, expected, "{args:?}");
+        }
+    }
+}
+
 // TAG [SPARK-127]
 #[test]
 fn dead_integer_division_preserves_runtime_traps() {
@@ -454,6 +470,9 @@ fn dead_integer_division_preserves_runtime_traps() {
             ("div", "x", (1, "")),
             ("rem", "x", (1, "")),
             ("overflow", "", (1, "")),
+            ("narrow-overflow", "", (1, "")),
+            ("narrow-rem", "x", (1, "")),
+            ("narrow-rem", "", (0, "0\n42\n")),
             ("div", "xxxx", (0, "42\n")),
             ("rem", "xxxx", (0, "42\n")),
             ("overflow", "xxx", (0, "42\n")),

@@ -1,55 +1,15 @@
-//! # `spark_opt`
-//!
-//! MIR optimization passes for the Spark compiler.
-//!
-//! This crate transforms MIR to improve generated code quality. It sits
-//! between borrow checking and code generation, operates on each function
-//! independently, and runs a fixed set of passes in two iterations.
-//!
-//! ## Passes (in order)
-//!
-//! 1. **Nop elimination** — remove `Statement::Nop` placeholders
-//! 2. **Constant folding** — evaluate constant `BinaryOp`/`UnaryOp` at compile time
-//! 3. **Signed division strength reduction** — lower division and remainder by positive powers of two
-//! 4. **CFG simplification** — merge goto chains, fold constant `SwitchInt`
-//! 5. **Dead code elimination** — remove unreachable blocks and dead assignments
-//! 6. **Copy propagation** — replace temp copies with source locals
-//!
-//! ## Quick Start
-//!
-//! ```ignore
-//! use spark_opt::{optimize, OptInput};
-//!
-//! let input = OptInput {
-//!     mir: borrow_output.mir,
-//!     table: borrow_output.table,
-//!     definitions: resolver_output.definitions,
-//! };
-//!
-//! let output = optimize(input);
-//!
-//! if output.diagnostics.has_errors() {
-//!     // Handle errors (should not happen)
-//! } else {
-//!     // Use output.mir for code generation
-//! }
-//! ```
+//! Spark-specific MIR optimizations. Cranelift optimizes scalar operations
+//! and control flow during native code generation.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![allow(clippy::cast_possible_truncation)]
 
-mod const_fold;
-mod copy_prop;
-mod dce;
 mod deforest;
-mod divrem;
 mod inline;
-mod nop_elim;
-mod simplify_cfg;
 
 use spark_diagnostics::Diagnostics;
-use spark_mir::{Mir, MirFunction};
+use spark_mir::Mir;
 use spark_resolve::DefinitionTable;
 use spark_types::TypeTable;
 
@@ -87,11 +47,7 @@ pub struct OptOutput {
     pub diagnostics: Diagnostics,
 }
 
-/// Runs all optimization passes on the MIR.
-///
-/// Each function is optimized independently. The pass pipeline runs twice
-/// to catch cascading effects (e.g. constant folding enables dead code
-/// elimination which simplifies the CFG).
+/// Runs range deforestation and inlining when MIR optimization is enabled.
 #[must_use]
 pub fn optimize(input: OptInput) -> OptOutput {
     let OptInput {
@@ -104,19 +60,11 @@ pub fn optimize(input: OptInput) -> OptOutput {
     let diagnostics = Diagnostics::new();
 
     if opt_level != OptLevel::None {
-        // Deforestation runs first: eliminates intermediate allocations
-        // (e.g. ListRange → arithmetic) before per-function passes.
         for func in mir.functions.values_mut() {
             deforest::deforest(func, &definitions);
         }
 
-        // Cross-function inlining runs next (needs the full MIR).
         inline::inline_calls(&mut mir);
-
-        // Per-function optimization passes.
-        for func in mir.functions.values_mut() {
-            optimize_function(func, &table);
-        }
     }
 
     OptOutput {
@@ -126,33 +74,12 @@ pub fn optimize(input: OptInput) -> OptOutput {
     }
 }
 
-/// Runs all passes on a single function, with two fixed iterations.
-fn optimize_function(func: &mut MirFunction, table: &TypeTable) {
-    let changed = run_passes(func, table);
-    if changed {
-        run_passes(func, table);
-    }
-}
-
-/// Runs the per-function optimization passes in order. Returns `true` if any
-/// pass modified the function.
-fn run_passes(func: &mut MirFunction, table: &TypeTable) -> bool {
-    let mut changed = false;
-    changed |= nop_elim::eliminate_nops(func);
-    changed |= const_fold::fold_constants(func);
-    changed |= divrem::reduce_signed_divrem(func, table);
-    changed |= simplify_cfg::simplify_cfg(func);
-    changed |= dce::eliminate_dead_code(func, table);
-    changed |= copy_prop::propagate_copies(func, table);
-    changed
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use spark_mir::{
-        BasicBlock, BlockId, Constant, Local, LocalDecl, Mir, Operand, Place, Rvalue, Statement,
-        Terminator,
+        BasicBlock, Constant, Local, LocalDecl, Mir, MirFunction, Operand, Place, Rvalue,
+        Statement, Terminator,
     };
     use spark_resolve::DefId;
     use spark_span::Span;
@@ -179,29 +106,32 @@ mod tests {
     }
 
     #[test]
-    fn opt_level_none_skips_passes() {
-        // Nops should survive when optimization is disabled.
+    fn opt_level_controls_range_deforestation() {
         let func = MirFunction {
             def_id: DefId::new(0),
             param_count: 0,
             return_type: TypeId::ERROR,
-            locals: vec![LocalDecl {
-                local: Local(0),
-                ty: TypeId::ERROR,
-                name: None,
-                is_user_variable: false,
-                mutable: false,
-                span: Span::DUMMY,
-            }],
+            locals: [Local(0), Local(1)]
+                .map(|local| LocalDecl {
+                    local,
+                    ty: TypeId::ERROR,
+                    name: None,
+                    is_user_variable: false,
+                    mutable: false,
+                    span: Span::DUMMY,
+                })
+                .to_vec(),
             blocks: vec![BasicBlock {
-                statements: vec![
-                    Statement::Nop,
-                    Statement::Assign {
-                        place: Place::from_local(Local(0)),
-                        rvalue: Rvalue::Use(Operand::Constant(Constant::Int(42))),
-                        span: Span::DUMMY,
+                statements: vec![Statement::Assign {
+                    place: Place::from_local(Local(1)),
+                    rvalue: Rvalue::ListRange {
+                        start: Operand::Constant(Constant::Int(0)),
+                        end: Operand::Constant(Constant::Int(10)),
+                        inclusive: false,
+                        step: Operand::Constant(Constant::Int(1)),
                     },
-                ],
+                    span: Span::DUMMY,
+                }],
                 terminator: Terminator::Return,
                 is_cleanup: false,
             }],
@@ -210,21 +140,29 @@ mod tests {
             span: Span::DUMMY,
         };
 
-        let mut functions = HashMap::new();
-        functions.insert(DefId::new(0), func);
-
-        let output = optimize(OptInput {
-            mir: Mir { functions },
-            table: TypeTable::new(),
-            definitions: DefinitionTable::new(),
-            opt_level: OptLevel::None,
-        });
-
-        assert!(!output.diagnostics.has_errors());
-        // Nop should still be present — passes were skipped.
-        let func = output.mir.functions.values().next().unwrap();
-        assert_eq!(func.blocks[0].statements.len(), 2);
-        assert!(matches!(func.blocks[0].statements[0], Statement::Nop));
+        for opt_level in [OptLevel::None, OptLevel::Basic] {
+            let output = optimize(OptInput {
+                mir: Mir {
+                    functions: [(func.def_id, func.clone())].into(),
+                },
+                table: TypeTable::new(),
+                definitions: DefinitionTable::new(),
+                opt_level,
+            });
+            let statements = output.mir.functions[&func.def_id].blocks[0]
+                .statements
+                .as_slice();
+            match opt_level {
+                OptLevel::None => assert!(matches!(
+                    statements,
+                    [Statement::Assign {
+                        rvalue: Rvalue::ListRange { .. },
+                        ..
+                    }]
+                )),
+                OptLevel::Basic => assert!(matches!(statements, [Statement::Nop])),
+            }
+        }
     }
 
     #[test]
@@ -272,90 +210,6 @@ mod tests {
         let func = output.mir.functions.values().next().unwrap();
         assert_eq!(func.blocks.len(), 1);
         assert_eq!(func.blocks[0].statements.len(), 1);
-    }
-
-    #[test]
-    fn nops_and_dead_code_cleaned_up() {
-        // bb0: Nop; _0 = const 1; Nop; goto → bb1
-        // bb1: _0 = const 2; return
-        // bb2: _0 = const 3; return  (unreachable)
-        let func = MirFunction {
-            def_id: DefId::new(0),
-            param_count: 0,
-            return_type: TypeId::ERROR,
-            locals: vec![LocalDecl {
-                local: Local(0),
-                ty: TypeId::ERROR,
-                name: None,
-                is_user_variable: false,
-                mutable: false,
-                span: Span::DUMMY,
-            }],
-            blocks: vec![
-                BasicBlock {
-                    statements: vec![
-                        Statement::Nop,
-                        Statement::Assign {
-                            place: Place::from_local(Local(0)),
-                            rvalue: Rvalue::Use(Operand::Constant(Constant::Int(1))),
-                            span: Span::DUMMY,
-                        },
-                        Statement::Nop,
-                    ],
-                    terminator: Terminator::Goto { target: BlockId(1) },
-                    is_cleanup: false,
-                },
-                BasicBlock {
-                    statements: vec![Statement::Assign {
-                        place: Place::from_local(Local(0)),
-                        rvalue: Rvalue::Use(Operand::Constant(Constant::Int(2))),
-                        span: Span::DUMMY,
-                    }],
-                    terminator: Terminator::Return,
-                    is_cleanup: false,
-                },
-                BasicBlock {
-                    statements: vec![Statement::Assign {
-                        place: Place::from_local(Local(0)),
-                        rvalue: Rvalue::Use(Operand::Constant(Constant::Int(3))),
-                        span: Span::DUMMY,
-                    }],
-                    terminator: Terminator::Return,
-                    is_cleanup: false,
-                },
-            ],
-            captures: vec![],
-            is_async: false,
-            span: Span::DUMMY,
-        };
-
-        let mut functions = HashMap::new();
-        functions.insert(DefId::new(0), func);
-
-        let output = optimize(OptInput {
-            mir: Mir { functions },
-            table: TypeTable::new(),
-            definitions: DefinitionTable::new(),
-            opt_level: OptLevel::default(),
-        });
-
-        assert!(!output.diagnostics.has_errors());
-        let func = output.mir.functions.values().next().unwrap();
-
-        // Nops should be gone from bb0
-        for stmt in &func.blocks[0].statements {
-            assert!(!matches!(stmt, Statement::Nop), "Nop should be removed");
-        }
-
-        // bb2 should be cleared (unreachable)
-        assert!(
-            func.blocks[2].statements.is_empty(),
-            "Unreachable block should be cleared"
-        );
-        assert!(
-            matches!(func.blocks[2].terminator, Terminator::Unreachable),
-            "Unreachable block terminator should be Unreachable"
-        );
     }
 
     /// Full pipeline helper: lex → parse → resolve → type-check → HIR → MIR → optimize.
@@ -455,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_divrem_rewrite_respects_opt_level() {
+    fn division_and_remainder_reach_backend() {
         use spark_ast::BinaryOp::{Div, Mod, Shr};
 
         let source = "fn f(x: Int, divisor: Int): Int {
@@ -477,10 +331,17 @@ mod tests {
                 })
                 .collect();
 
-            let expected = if level == OptLevel::None { 3 } else { 1 };
-            assert_eq!(operators.iter().filter(|&&op| op == Div).count(), expected);
-            assert_eq!(operators.iter().filter(|&&op| op == Mod).count(), expected);
-            assert_eq!(operators.contains(&Shr), level == OptLevel::Basic);
+            assert_eq!(
+                operators.iter().filter(|&&op| op == Div).count(),
+                3,
+                "{level:?}"
+            );
+            assert_eq!(
+                operators.iter().filter(|&&op| op == Mod).count(),
+                3,
+                "{level:?}"
+            );
+            assert!(!operators.contains(&Shr), "{level:?}");
         }
     }
 

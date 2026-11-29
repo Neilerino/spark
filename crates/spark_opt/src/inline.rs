@@ -3,9 +3,7 @@
 //! MIR function inlining pass.
 //!
 //! Substitutes small, non-recursive function bodies at their call sites.
-//! This eliminates call overhead and enables subsequent passes (constant
-//! folding, copy propagation, DCE) to optimize across what were previously
-//! function boundaries.
+//! This eliminates call overhead and gives native optimization a single body.
 //!
 //! ## Inlining criteria
 //!
