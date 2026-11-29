@@ -1,4 +1,3 @@
-// TAG [SPARK-153]
 // TAG [SPARK-154]
 
 //! Statement lowering: MIR statements → Cranelift IR.

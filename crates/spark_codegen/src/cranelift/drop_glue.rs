@@ -8,8 +8,6 @@
 //! It also provides [`DropGlueGenerator`] for generating per-type collection
 //! element behavior functions.
 
-// TAG [SPARK-153]
-
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Type as ClifType, Value};
 use cranelift_frontend::{FunctionBuilder, Switch};
 use cranelift_module::{FuncId, Module};

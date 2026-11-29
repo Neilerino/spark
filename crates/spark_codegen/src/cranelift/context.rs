@@ -3,8 +3,6 @@
 //! Wraps a Cranelift [`FunctionBuilder`] with MIR-specific state: local
 //! variable mappings, block mappings, and helpers for emitting common patterns.
 
-// TAG [SPARK-153]
-
 use cranelift_codegen::ir::types;
 use cranelift_codegen::ir::{
     Block, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, Type as ClifType, Value,

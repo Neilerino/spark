@@ -1,4 +1,3 @@
-// TAG [SPARK-153]
 // TAG [SPARK-117]
 //! Cranelift code generation backend.
 //!

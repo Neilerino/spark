@@ -1,4 +1,3 @@
-// TAG [SPARK-153]
 // TAG [SPARK-154]
 
 //! Rvalue lowering: MIR rvalues → Cranelift IR instructions.
