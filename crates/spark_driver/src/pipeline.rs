@@ -234,23 +234,16 @@ pub fn compile(input: CompileInput) -> Result<CompileOutput, ()> {
         return Err(());
     }
     emit_warnings(&async_output.diagnostics, &source_map);
+    let mut mir = async_output.mir;
+    let table = async_output.table;
     let definitions = async_output.definitions;
 
-    // Save poll_fn_map before optimizer consumes the async output.
-    let poll_fn_map = async_output.poll_fn_map;
-
     // -- Phase 10.5: Optimization ---------------------------------------------
-    let opt_output = spark_opt::optimize(spark_opt::OptInput {
-        mir: async_output.mir,
-        table: async_output.table,
-        definitions: definitions.clone(),
-        opt_level,
-    });
-    emit_warnings(&opt_output.diagnostics, &source_map);
+    spark_opt::optimize(&mut mir, &definitions, opt_level);
 
     // -- Phase 10.75: MIR validation (debug builds) ---------------------------
     if cfg!(debug_assertions) {
-        let mir_errors = spark_mir::validate::validate(&opt_output.mir, &opt_output.table);
+        let mir_errors = spark_mir::validate::validate(&mir, &table);
         if !mir_errors.is_empty() {
             for err in &mir_errors {
                 eprintln!("MIR validation error: {err}");
@@ -265,11 +258,11 @@ pub fn compile(input: CompileInput) -> Result<CompileOutput, ()> {
 
     // -- Phase 11: Code generation --------------------------------------------
     let codegen_output = spark_codegen::generate(CodegenInput {
-        mir: opt_output.mir,
-        table: opt_output.table,
+        mir,
+        table,
         definitions,
         target: TargetSpec::host(),
-        poll_fn_map,
+        poll_fn_map: async_output.poll_fn_map,
     });
     if codegen_output.diagnostics.has_errors() {
         codegen_output.diagnostics.emit_all(&source_map);

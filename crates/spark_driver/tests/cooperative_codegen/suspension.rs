@@ -248,18 +248,12 @@ fn poll_object(
         .mir
         .functions
         .retain(|def, _| *def == info.poll_def_id);
-    let optimized = spark_opt::optimize(spark_opt::OptInput {
-        mir: output.mir,
-        table: output.table,
-        definitions: output.definitions.clone(),
-        opt_level,
-    });
-    assert!(!optimized.diagnostics.has_errors());
-    let errors = spark_mir::validate::validate(&optimized.mir, &optimized.table);
+    spark_opt::optimize(&mut output.mir, &output.definitions, opt_level);
+    let errors = spark_mir::validate::validate(&output.mir, &output.table);
     assert!(errors.is_empty(), "{errors:?}");
     let object = spark_codegen::generate(CodegenInput {
-        mir: optimized.mir,
-        table: optimized.table,
+        mir: output.mir,
+        table: output.table,
         definitions: output.definitions,
         target: TargetSpec::host(),
         poll_fn_map: output.poll_fn_map,

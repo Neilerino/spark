@@ -1832,7 +1832,6 @@ name = "spark_opt"
 version = "0.1.0"
 dependencies = [
  "spark_ast",
- "spark_diagnostics",
  "spark_hir",
  "spark_intern",
  "spark_lexer",

@@ -77,7 +77,7 @@ The following ARM64 macOS timings are medians of five alternating samples after 
 | `list-transform` | 716.6 | 644.0 | 395.1 | 403.1 |
 | `parallel-sum` | 674.4 | 716.5 | 405.5 | 450.7 |
 
-The debug measurements above were taken from an API-only migration. The release measurements below compare each set of changes independently.
+The debug measurements above were taken from an API-only migration. The release measurements below compare the stack slices. They measure removal of the six per-function MIR passes as a group.
 
 ## Release measurements by slice
 
@@ -104,3 +104,157 @@ Measurements use Rust 1.99.1 release builds on ARM64 macOS and one shared releas
 Removing the inliner reduced the three lab objects by another 264–296 bytes. The direct-call and captured-closure probes each ran a 40-million-iteration arithmetic loop. The direct case uses an ordinary helper taking the accumulator and a runtime-derived salt. The closure captures that salt. Each iteration computes `(value * 11 + salt) % 100003` and prints the final accumulator after the loop. Median execution was 389.21 → 401.00 ms for the direct call and 392.04 → 383.22 ms for the closure. The prime workload was 11% slower than the preceding slice in this run and close to the API-only build. Wall times varied across repeated runs on the shared host. This sample supports keeping the simpler call path, with `Context::inline` available if a reproducible workload needs it.
 
 The stack adds native checks for normalized duplicate, negative and narrow cases, large dense and sparse switches, empty switches and defaults. It tests arithmetic across widths with both compiler modes, including discarded traps. Linux CI runs for stacked targets.
+
+### Reproduce the release measurements
+
+Run from the repository root on ARM64 macOS with Rust 1.99.1, Python 3, and the Xcode command-line tools. The baseline revision predates the tracked Cargo lockfile, so Cargo resolves its dependencies at build time. The later builds use their committed lockfiles. The linker wrapper records its entry time and the raw object length, then invokes the system linker. The runner prints the workload, variant, median pre-link milliseconds, observed object bytes, median execution milliseconds, and program output.
+
+```sh
+set -eu
+repo=$(git rev-parse --show-toplevel)
+bench=$(mktemp -d "${TMPDIR:-/tmp}/spark-sp153-bench.XXXXXX")
+
+build_compiler() {
+    name=$1
+    revision=$2
+    shift 2
+    mkdir "$bench/$name-src"
+    git -C "$repo" archive "$revision" | tar -xf - -C "$bench/$name-src"
+    (
+        cd "$bench/$name-src"
+        CARGO_TARGET_DIR="$bench/target" cargo build --release -j 3 "$@" -p spark_driver
+    )
+    cp "$bench/target/release/spark" "$bench/$name"
+}
+
+build_compiler baseline a04bfd4514ce77d921d8b8070862ceb415d6ab95 -p spark_runtime
+build_compiler migrated 23d9e17483ac85b599ac7cd3d37a93a06ed3968e --locked -p spark_runtime
+cp "$bench/target/release/libspark_runtime.a" "$bench/libspark_runtime.a"
+build_compiler backend 9a3037c1593b4df40bbd27ec8fe0ee508df8d3a5 --locked
+build_compiler scalar db55a4c637a2c81ac59c0945cd08dc000a42eee7 --locked
+build_compiler final 3b9ea1be8f245603f9166f92a408b481eb41f4f2 --locked
+
+cat > "$bench/capture.c" <<'C'
+#include <stdint.h>
+#include <time.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    struct timespec clock;
+    if (clock_gettime(CLOCK_MONOTONIC, &clock) != 0) return 2;
+    uint64_t at_link = (uint64_t)clock.tv_sec * 1000000000 + clock.tv_nsec;
+    struct stat object;
+    if (argc < 2 || stat(argv[1], &object) != 0) return 2;
+    FILE *data = fopen(getenv("SPARK_MEASURE_SAMPLE"), "w");
+    if (!data) return 3;
+    fprintf(data, "%llu %lld\n", (unsigned long long)at_link, (long long)object.st_size);
+    fclose(data);
+    execv("/usr/bin/cc", argv);
+    return 4;
+}
+C
+/usr/bin/cc -O2 "$bench/capture.c" -o "$bench/cc"
+
+cat > "$bench/measure.py" <<'PYTHON'
+from pathlib import Path
+from statistics import median
+from time import clock_gettime_ns, CLOCK_MONOTONIC
+import os
+import subprocess
+import sys
+
+root = Path(sys.argv[1]).resolve()
+variants = sys.argv[2:]
+hot = variants[0] == "--hot"
+if hot:
+    variants = variants[1:]
+workdir = Path(__file__).resolve().parent
+capture = workdir / "sample"
+env = dict(os.environ, SPARK_RUNTIME_DIR=str(workdir),
+           SPARK_MEASURE_SAMPLE=str(capture),
+           PATH=str(workdir) + os.pathsep + os.environ["PATH"])
+if hot:
+    sources = {name: workdir / f"{name}.spark" for name in ("hot-direct", "hot-closure")}
+else:
+    sources = {name: root / "lab/benchmarks" / name / "main.spark"
+               for name in ("prime-check", "list-transform", "parallel-sum")}
+for workload, source in sources.items():
+    samples = {variant: ([], [], set()) for variant in variants}
+    outputs = set()
+    for trial in range(8):
+        for variant in variants if trial % 2 == 0 else reversed(variants):
+            compiler = workdir / variant
+            binary = workdir / "program"
+            compile_start = clock_gettime_ns(CLOCK_MONOTONIC)
+            subprocess.run([compiler, "build", "--single-file", source, "-o", binary],
+                           env=env, capture_output=True, check=True, timeout=120)
+            clock, size = map(int, capture.read_text().split())
+            execute_start = clock_gettime_ns(CLOCK_MONOTONIC)
+            result = subprocess.check_output([binary], timeout=120)
+            assert 0 < clock - compile_start < 120_000_000_000, (clock, compile_start)
+            executed_ms = (clock_gettime_ns(CLOCK_MONOTONIC) - execute_start) / 1e6
+            outputs.add(result)
+            if trial:
+                compiles, executes, sizes = samples[variant]
+                compiles.append((clock - compile_start) / 1e6)
+                executes.append(executed_ms)
+                sizes.add(size)
+    assert len(outputs) == 1, outputs
+    for variant, (compiles, executes, sizes) in samples.items():
+        print(workload, variant, f"{median(compiles):.2f}",
+              ",".join(str(size) for size in sorted(sizes)),
+              f"{median(executes):.2f}", next(iter(outputs)).decode().strip(), flush=True)
+PYTHON
+
+python3 "$bench/measure.py" "$bench/baseline-src" baseline migrated backend scalar final
+```
+
+Run the two inlining probes in the same shell.
+
+```sh
+cat > "$bench/hot-direct.spark" <<'SPARK'
+import spark.sys { args }
+
+fn step(value: Int, salt: Int): Int { return (value * 11 + salt) % 100003 }
+
+fn main(): Int {
+    argv: List[String] = args()
+    input: String = argv[1] ?? "xxxxx"
+    salt: Int = input.len()
+    value: Int! = salt
+    counter: Int! = 0
+    loop {
+        if counter >= 40000000 { break }
+        value = step(value, salt)
+        counter = counter + 1
+    }
+    print(value)
+    return 0
+}
+SPARK
+
+cat > "$bench/hot-closure.spark" <<'SPARK'
+import spark.sys { args }
+
+fn main(): Int {
+    argv: List[String] = args()
+    input: String = argv[1] ?? "xxxxx"
+    salt: Int = input.len()
+    step: (Int): Int = fn(value: Int): Int { return (value * 11 + salt) % 100003 }
+    value: Int! = salt
+    counter: Int! = 0
+    loop {
+        if counter >= 40000000 { break }
+        value = step(value)
+        counter = counter + 1
+    }
+    print(value)
+    return 0
+}
+SPARK
+
+python3 "$bench/measure.py" "$bench/baseline-src" --hot scalar final
+```

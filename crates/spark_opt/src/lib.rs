@@ -7,67 +7,25 @@
 
 mod deforest;
 
-use spark_diagnostics::Diagnostics;
 use spark_mir::Mir;
 use spark_resolve::DefinitionTable;
-use spark_types::TypeTable;
 
-/// Controls whether optimization passes run.
+/// Controls MIR optimization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OptLevel {
-    /// Skip all optimization passes (pass MIR through unchanged).
+    /// Leave MIR unchanged.
     None,
-    /// Run all optimization passes (default).
+    /// Apply range deforestation (default).
     #[default]
     Basic,
 }
 
-/// Input to the optimization pass.
-#[derive(Debug)]
-pub struct OptInput {
-    /// The MIR to optimize.
-    pub mir: Mir,
-    /// The type table (passed through unchanged).
-    pub table: TypeTable,
-    /// Definition table from the resolver.
-    pub definitions: DefinitionTable,
-    /// Optimization level.
-    pub opt_level: OptLevel,
-}
-
-/// Output from the optimization pass.
-#[derive(Debug)]
-pub struct OptOutput {
-    /// The optimized MIR.
-    pub mir: Mir,
-    /// The type table (passed through unchanged).
-    pub table: TypeTable,
-    /// Diagnostics accumulated during optimization.
-    pub diagnostics: Diagnostics,
-}
-
-/// Runs range deforestation when MIR optimization is enabled.
-#[must_use]
-pub fn optimize(input: OptInput) -> OptOutput {
-    let OptInput {
-        mut mir,
-        table,
-        definitions,
-        opt_level,
-    } = input;
-
-    let diagnostics = Diagnostics::new();
-
+/// Applies range deforestation in place when MIR optimization is enabled.
+pub fn optimize(mir: &mut Mir, definitions: &DefinitionTable, opt_level: OptLevel) {
     if opt_level != OptLevel::None {
         for func in mir.functions.values_mut() {
-            deforest::deforest(func, &definitions);
+            deforest::deforest(func, definitions);
         }
-    }
-
-    OptOutput {
-        mir,
-        table,
-        diagnostics,
     }
 }
 
@@ -82,25 +40,6 @@ mod tests {
     use spark_span::Span;
     use spark_types::TypeId;
     use std::collections::HashMap;
-
-    /// Creates a minimal `OptInput` with no functions.
-    fn empty_input() -> OptInput {
-        OptInput {
-            mir: Mir {
-                functions: HashMap::new(),
-            },
-            table: TypeTable::new(),
-            definitions: DefinitionTable::new(),
-            opt_level: OptLevel::default(),
-        }
-    }
-
-    #[test]
-    fn empty_input_passes() {
-        let output = optimize(empty_input());
-        assert!(!output.diagnostics.has_errors());
-        assert!(output.mir.functions.is_empty());
-    }
 
     #[test]
     fn opt_level_controls_range_deforestation() {
@@ -138,17 +77,11 @@ mod tests {
         };
 
         for opt_level in [OptLevel::None, OptLevel::Basic] {
-            let output = optimize(OptInput {
-                mir: Mir {
-                    functions: [(func.def_id, func.clone())].into(),
-                },
-                table: TypeTable::new(),
-                definitions: DefinitionTable::new(),
-                opt_level,
-            });
-            let statements = output.mir.functions[&func.def_id].blocks[0]
-                .statements
-                .as_slice();
+            let mut mir = Mir {
+                functions: [(func.def_id, func.clone())].into(),
+            };
+            optimize(&mut mir, &DefinitionTable::new(), opt_level);
+            let statements = mir.functions[&func.def_id].blocks[0].statements.as_slice();
             match opt_level {
                 OptLevel::None => assert!(matches!(
                     statements,
@@ -191,30 +124,23 @@ mod tests {
             span: Span::DUMMY,
         };
 
-        let mut functions = HashMap::new();
-        functions.insert(DefId::new(0), func);
+        let mut mir = Mir {
+            functions: [(func.def_id, func)].into(),
+        };
+        optimize(&mut mir, &DefinitionTable::new(), OptLevel::default());
 
-        let output = optimize(OptInput {
-            mir: Mir { functions },
-            table: TypeTable::new(),
-            definitions: DefinitionTable::new(),
-            opt_level: OptLevel::default(),
-        });
-
-        assert!(!output.diagnostics.has_errors());
-        assert_eq!(output.mir.functions.len(), 1);
-
-        let func = output.mir.functions.values().next().unwrap();
+        assert_eq!(mir.functions.len(), 1);
+        let func = mir.functions.values().next().unwrap();
         assert_eq!(func.blocks.len(), 1);
         assert_eq!(func.blocks[0].statements.len(), 1);
     }
 
     /// Full pipeline helper: lex → parse → resolve → type-check → HIR → MIR → optimize.
-    fn optimize_source(source: &str) -> OptOutput {
+    fn optimize_source(source: &str) -> Mir {
         optimize_source_with_level(source, OptLevel::default())
     }
 
-    fn optimize_source_with_level(source: &str, opt_level: OptLevel) -> OptOutput {
+    fn optimize_source_with_level(source: &str, opt_level: OptLevel) -> Mir {
         use spark_lexer::Lexer;
         use spark_modules::{ModuleGraph, ModuleInfo, ModulePath};
         use spark_parser::parse;
@@ -277,32 +203,9 @@ mod tests {
             definitions: DefinitionTable::new(),
         });
 
-        optimize(OptInput {
-            mir: mir_output.mir,
-            table: mir_output.table,
-            definitions: DefinitionTable::new(),
-            opt_level,
-        })
-    }
-
-    #[test]
-    fn optimize_void_function() {
-        let output = optimize_source("fn main(): Void { }");
-        assert!(
-            !output.diagnostics.has_errors(),
-            "Errors: {:?}",
-            output
-                .diagnostics
-                .iter()
-                .map(|d| &d.message)
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn optimize_arithmetic() {
-        let output = optimize_source("fn f(): Int { return 2 + 3 }");
-        assert!(!output.diagnostics.has_errors());
+        let mut mir = mir_output.mir;
+        optimize(&mut mir, &DefinitionTable::new(), opt_level);
+        mir
     }
 
     #[test]
@@ -313,8 +216,8 @@ mod tests {
             return x / 1 + x % 1 + x / 4 + x % 4 + x / divisor + x % divisor
         }";
         for level in [OptLevel::None, OptLevel::Basic] {
-            let output = optimize_source_with_level(source, level);
-            let func = output.mir.functions.values().next().expect("function");
+            let mir = optimize_source_with_level(source, level);
+            let func = mir.functions.values().next().expect("function");
             let operators: Vec<_> = func
                 .blocks
                 .iter()
@@ -343,18 +246,12 @@ mod tests {
     }
 
     #[test]
-    fn optimize_if_else() {
-        let output = optimize_source("fn f(x: Bool): Int { return if x { 1 } else { 2 } }");
-        assert!(!output.diagnostics.has_errors());
-    }
-
-    #[test]
     fn direct_calls_reach_backend() {
-        let output = optimize_source(
+        let mir = optimize_source(
             "fn step(value: Int): Int { return value + 1 }\n\
              fn main(): Int { return step(41) }",
         );
-        let functions = &output.mir.functions;
+        let functions = &mir.functions;
         assert!(
             functions.values().any(|function| {
                 function.blocks.iter().any(|block| {
@@ -372,10 +269,9 @@ mod tests {
 
     #[test]
     fn optimize_multiple_functions() {
-        let output = optimize_source(
+        let mir = optimize_source(
             "fn a(): Int { return 1 }\nfn b(): Int { return 2 }\nfn c(): Int { return 3 }",
         );
-        assert!(!output.diagnostics.has_errors());
-        assert_eq!(output.mir.functions.len(), 3);
+        assert_eq!(mir.functions.len(), 3);
     }
 }
